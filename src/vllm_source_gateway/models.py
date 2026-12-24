@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from typing import Literal
 
 ModelStatus = Literal["online", "unavailable"]
@@ -11,7 +12,12 @@ class UpstreamTarget:
     name: str
     base_url: str
     models: tuple[str, ...]
+    # Used for health probes, and for forwarding when there is no per-department map.
     authorization_token: str | None = None
+    # department -> upstream key. When set, forwarding uses only these keys.
+    department_authorization_tokens: Mapping[str, str] | None = field(
+        default=None, repr=False, compare=False
+    )
 
     def serves_model(self, model_name: str) -> bool:
         return model_name in self.models

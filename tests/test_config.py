@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import re
+import traceback
+
 import pytest
 
 from vllm_source_gateway.config import ConfigError, load_config
@@ -477,3 +480,154 @@ def test_load_config_rejects_unknown_nested_fields(
 
     with pytest.raises(ConfigError, match="Extra inputs are not permitted"):
         load_config(config_path)
+
+
+def test_load_config_accepts_authorization_by_department(
+    platform_config_dict,
+    write_config,
+) -> None:
+    config = load_config(write_config(platform_config_dict, filename="platform.yaml"))
+
+    platform_upstream = config.upstreams[0]
+    assert platform_upstream.authorization_by_department == {
+        "project-a": "PLATFORM_KEY_PROJECT_A",
+        "project-b": "PLATFORM_KEY_PROJECT_B",
+    }
+    assert platform_upstream.authorization_token is None
+    assert config.upstreams[1].authorization_by_department is None
+
+
+def test_load_config_allows_general_upstreams_to_share_models_next_to_platform_upstream(
+    platform_config_dict,
+    write_config,
+) -> None:
+    platform_config_dict["upstreams"] += [
+        {"name": "gpu-a", "base_url": "http://10.0.0.1:8000", "models": ["shared-model"]},
+        {"name": "gpu-b", "base_url": "http://10.0.0.2:8000", "models": ["shared-model"]},
+    ]
+
+    config = load_config(write_config(platform_config_dict, filename="platform-plus-shared.yaml"))
+
+    assert config.model_names == ["platform-model", "self-hosted-model", "shared-model"]
+
+
+def _remove_department_from_mapping(config, monkeypatch) -> None:
+    del config["upstreams"][0]["authorization_by_department"]["project-b"]
+
+
+def _add_unknown_department_to_mapping(config, monkeypatch) -> None:
+    monkeypatch.setenv("PLATFORM_KEY_PROJECT_X", "platform-secret-project-x")
+    config["upstreams"][0]["authorization_by_department"]["project-x"] = "PLATFORM_KEY_PROJECT_X"
+
+
+def _unset_platform_key_env(config, monkeypatch) -> None:
+    monkeypatch.delenv("PLATFORM_KEY_PROJECT_B")
+
+
+def _blank_platform_key_env(config, monkeypatch) -> None:
+    monkeypatch.setenv("PLATFORM_KEY_PROJECT_B", "   ")
+
+
+def _allow_unknown_api_keys(config, monkeypatch) -> None:
+    config["security"]["reject_unknown_api_keys"] = False
+
+
+def _omit_security_section(config, monkeypatch) -> None:
+    del config["security"]
+
+
+def _share_platform_model_with_self_hosted(config, monkeypatch) -> None:
+    config["upstreams"][1]["models"].append("platform-model")
+
+
+def _share_platform_model_with_second_platform(config, monkeypatch) -> None:
+    second_platform = dict(config["upstreams"][0], name="platform-2", base_url="https://p2.example.com")
+    config["upstreams"].append(second_platform)
+
+
+@pytest.mark.parametrize(
+    ("mutate", "expected_error"),
+    [
+        (
+            _remove_department_from_mapping,
+            "upstream 'platform' authorization_by_department is missing department 'project-b'",
+        ),
+        (
+            _add_unknown_department_to_mapping,
+            "upstream 'platform' authorization_by_department references unknown department "
+            "'project-x'",
+        ),
+        (
+            _unset_platform_key_env,
+            "upstream 'platform' authorization_by_department env 'PLATFORM_KEY_PROJECT_B' "
+            "for department 'project-b' is not set",
+        ),
+        (
+            _blank_platform_key_env,
+            "upstream 'platform' authorization_by_department env 'PLATFORM_KEY_PROJECT_B' "
+            "for department 'project-b' is empty",
+        ),
+        (
+            _allow_unknown_api_keys,
+            "upstream 'platform' declares authorization_by_department, which requires "
+            "security.reject_unknown_api_keys=true",
+        ),
+        (
+            _omit_security_section,
+            "upstream 'platform' declares authorization_by_department, which requires "
+            "security.reject_unknown_api_keys=true",
+        ),
+        (
+            _share_platform_model_with_self_hosted,
+            "model 'platform-model' of upstream 'platform' is also served by upstream "
+            "'self-hosted'",
+        ),
+        (
+            _share_platform_model_with_second_platform,
+            "model 'platform-model' of upstream 'platform' is also served by upstream "
+            "'platform-2'",
+        ),
+    ],
+    ids=[
+        "missing-department",
+        "unknown-department",
+        "env-not-set",
+        "env-empty",
+        "unknown-keys-allowed",
+        "security-omitted",
+        "model-shared-with-general-upstream",
+        "model-shared-with-platform-upstream",
+    ],
+)
+def test_load_config_rejects_invalid_authorization_by_department_without_leaking_keys(
+    monkeypatch,
+    platform_config_dict,
+    write_config,
+    mutate,
+    expected_error,
+) -> None:
+    from conftest import PLATFORM_SECRET_MARKER
+
+    mutate(platform_config_dict, monkeypatch)
+    config_path = write_config(platform_config_dict, filename="bad-platform.yaml")
+
+    with pytest.raises(ConfigError, match=re.escape(expected_error)) as exc_info:
+        load_config(config_path)
+
+    printed_error = "".join(traceback.format_exception(exc_info.value))
+    assert PLATFORM_SECRET_MARKER not in printed_error
+
+
+def test_load_config_errors_do_not_echo_inline_api_keys(
+    sample_config_copy,
+    write_config,
+) -> None:
+    sample_config_copy["departments"]["dept-a"]["api_keys"] = ["gw-secret-inline-key"]
+    sample_config_copy["upstreams"][1]["name"] = "gpu-a"
+    config_path = write_config(sample_config_copy, filename="duplicate-upstreams-inline.yaml")
+
+    with pytest.raises(ConfigError, match="upstream names must be unique") as exc_info:
+        load_config(config_path)
+
+    printed_error = "".join(traceback.format_exception(exc_info.value))
+    assert "gw-secret-inline-key" not in printed_error

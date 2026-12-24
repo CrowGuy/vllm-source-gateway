@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections import defaultdict
 from dataclasses import dataclass, replace
 from threading import Lock
+from types import MappingProxyType
 
 from vllm_source_gateway.config import AppConfig
 from vllm_source_gateway.models import (
@@ -54,6 +55,11 @@ class RoutingRegistry:
                 base_url=str(upstream.base_url).rstrip("/"),
                 models=tuple(upstream.models),
                 authorization_token=upstream.authorization_token,
+                department_authorization_tokens=(
+                    MappingProxyType(dict(upstream.department_authorization_tokens))
+                    if upstream.department_authorization_tokens is not None
+                    else None
+                ),
             )
             for upstream in config.upstreams
         ]

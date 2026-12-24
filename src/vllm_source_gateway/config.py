@@ -209,11 +209,16 @@ class ModelCatalogEntry(BaseModel):
 class UpstreamConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
     _authorization_token: str | None = PrivateAttr(default=None)
+    _department_authorization_tokens: dict[str, str] | None = PrivateAttr(default=None)
 
     name: str = Field(min_length=1)
     base_url: HttpUrl
     models: list[str] = Field(min_length=1)
     authorization_from_env: str | None = None
+    # department -> name of the env var holding that department's upstream key.
+    # When set, forwarded requests use only these keys; `authorization_from_env`
+    # is then used for health probes only.
+    authorization_by_department: dict[str, str] | None = None
 
     @staticmethod
     def _resolve_authorization_token(env_var_name: str) -> str:
@@ -241,11 +246,52 @@ class UpstreamConfig(BaseModel):
             self.authorization_from_env = env_var_name
             self._authorization_token = self._resolve_authorization_token(env_var_name)
 
+        if self.authorization_by_department is not None:
+            normalized_mapping: dict[str, str] = {}
+            for department, env_var_name in self.authorization_by_department.items():
+                normalized_department = department.strip()
+                normalized_env_var_name = env_var_name.strip()
+                if not normalized_department or not normalized_env_var_name:
+                    raise ValueError(
+                        f"upstream '{self.name}' authorization_by_department entries must have "
+                        "non-empty department and env var names"
+                    )
+                normalized_mapping[normalized_department] = normalized_env_var_name
+            self.authorization_by_department = normalized_mapping
+
         return self
+
+    def resolve_department_authorization_tokens(self) -> None:
+        """Read each department's upstream key from its env var.
+
+        Called by AppConfig after the mapping has been checked against the configured
+        departments. Error messages name the env var, never its value.
+        """
+        if self.authorization_by_department is None:
+            return
+
+        tokens: dict[str, str] = {}
+        for department, env_var_name in self.authorization_by_department.items():
+            location = (
+                f"upstream '{self.name}' authorization_by_department env '{env_var_name}' "
+                f"for department '{department}'"
+            )
+            raw_value = os.environ.get(env_var_name)
+            if raw_value is None:
+                raise ValueError(f"{location} is not set")
+            token = raw_value.strip()
+            if not token:
+                raise ValueError(f"{location} is empty")
+            tokens[department] = token
+        self._department_authorization_tokens = tokens
 
     @property
     def authorization_token(self) -> str | None:
         return self._authorization_token
+
+    @property
+    def department_authorization_tokens(self) -> dict[str, str] | None:
+        return self._department_authorization_tokens
 
 
 class DepartmentConfig(BaseModel):
@@ -380,6 +426,54 @@ class AppConfig(BaseModel):
                 )
             seen.add(pair)
 
+    def _validate_authorization_by_department(self) -> None:
+        """Startup checks for upstreams that pick their key by department.
+
+        Each check guards against sending a request with no key or with another
+        department's key.
+        """
+        department_names = {department.strip() for department in self.departments}
+
+        for upstream in self.upstreams:
+            mapping = upstream.authorization_by_department
+            if mapping is None:
+                continue
+
+            # Without strict mode, callers resolve to department "unknown", which has no key.
+            if not self.security.reject_unknown_api_keys:
+                raise ValueError(
+                    f"upstream '{upstream.name}' declares authorization_by_department, which "
+                    "requires security.reject_unknown_api_keys=true"
+                )
+
+            missing_departments = sorted(department_names - mapping.keys())
+            if missing_departments:
+                raise ValueError(
+                    f"upstream '{upstream.name}' authorization_by_department is missing "
+                    f"department '{missing_departments[0]}'"
+                )
+            unknown_departments = sorted(mapping.keys() - department_names)
+            if unknown_departments:
+                raise ValueError(
+                    f"upstream '{upstream.name}' authorization_by_department references unknown "
+                    f"department '{unknown_departments[0]}'; allowed departments: "
+                    f"{self._format_allowed(department_names)}"
+                )
+
+            # A shared model name would round-robin requests between this upstream and
+            # another service, so the department's key could reach the wrong service.
+            for model_name in upstream.models:
+                for other in self.upstreams:
+                    if other is not upstream and model_name in other.models:
+                        raise ValueError(
+                            f"model '{model_name}' of upstream '{upstream.name}' is also served "
+                            f"by upstream '{other.name}'; an upstream with "
+                            "authorization_by_department must not share model names with any "
+                            "other upstream"
+                        )
+
+            upstream.resolve_department_authorization_tokens()
+
     @model_validator(mode="after")
     def validate_unique_constraints(self) -> AppConfig:
         upstream_names = [upstream.name for upstream in self.upstreams]
@@ -400,6 +494,7 @@ class AppConfig(BaseModel):
                 api_key_to_department[api_key] = normalized_department
 
         self._api_key_to_department = api_key_to_department
+        self._validate_authorization_by_department()
 
         if self.admission_control.enabled:
             allowed_model_names = {
@@ -503,4 +598,17 @@ def load_config(config_path: str | Path | None = None) -> AppConfig:
     try:
         return AppConfig.model_validate(raw_config)
     except ValidationError as exc:
-        raise ConfigError(f"invalid configuration in {resolved_path}: {exc}") from exc
+        # `from None`: the chained ValidationError would print raw config input,
+        # which can include inline api keys.
+        raise ConfigError(
+            f"invalid configuration in {resolved_path}: {_format_validation_error(exc)}"
+        ) from None
+
+
+def _format_validation_error(exc: ValidationError) -> str:
+    """Render validation errors without echoing input values, which may hold keys."""
+    messages = []
+    for error in exc.errors(include_url=False, include_input=False):
+        location = ".".join(str(part) for part in error["loc"])
+        messages.append(f"{location}: {error['msg']}" if location else error["msg"])
+    return "; ".join(messages)

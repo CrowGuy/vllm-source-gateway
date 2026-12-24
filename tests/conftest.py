@@ -116,6 +116,55 @@ def app_client(sample_config_path: Path) -> Iterator[TestClient]:
         yield client
 
 
+# Every credential value in the platform fixture contains "secret", so tests can
+# assert that no credential leaks into error messages by checking for that word.
+PLATFORM_SECRET_MARKER = "secret"
+
+
+@pytest.fixture
+def platform_config_dict(
+    sample_config_dict: dict[str, object],
+    monkeypatch,
+) -> dict[str, object]:
+    monkeypatch.setenv("PLATFORM_KEY_PROJECT_A", "platform-secret-project-a")
+    monkeypatch.setenv("PLATFORM_KEY_PROJECT_B", "platform-secret-project-b")
+    monkeypatch.setenv("SELF_HOSTED_TOKEN", "self-hosted-secret")
+
+    config = copy.deepcopy(sample_config_dict)
+    config["security"] = {"reject_unknown_api_keys": True}
+    config["upstreams"] = [
+        {
+            "name": "platform",
+            "base_url": "https://platform.example.com",
+            "models": ["platform-model"],
+            "authorization_by_department": {
+                "project-a": "PLATFORM_KEY_PROJECT_A",
+                "project-b": "PLATFORM_KEY_PROJECT_B",
+            },
+        },
+        {
+            "name": "self-hosted",
+            "base_url": "http://10.0.0.9:8000",
+            "models": ["self-hosted-model"],
+            "authorization_from_env": "SELF_HOSTED_TOKEN",
+        },
+    ]
+    config["departments"] = {
+        "project-a": {"api_keys": ["gw-secret-project-a", "gw-secret-project-a-next"]},
+        "project-b": {"api_keys": ["gw-secret-project-b"]},
+    }
+    return config
+
+
+@pytest.fixture
+def platform_app_client(platform_config_dict, write_config) -> Iterator[TestClient]:
+    from vllm_source_gateway.main import create_app
+
+    config_path = write_config(platform_config_dict, filename="platform.yaml")
+    with TestClient(create_app(config_path=config_path)) as client:
+        yield client
+
+
 class FakeUpstreamResponse:
     def __init__(
         self,

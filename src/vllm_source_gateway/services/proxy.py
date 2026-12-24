@@ -15,6 +15,7 @@ from fastapi.responses import StreamingResponse
 from vllm_source_gateway.config import AppConfig
 from vllm_source_gateway.dependencies import SourceResolutionResult
 from vllm_source_gateway.metrics import GatewayMetrics
+from vllm_source_gateway.models import UpstreamTarget
 from vllm_source_gateway.request_metrics import (
     set_request_metrics_context,
     set_request_metrics_failure_origin,
@@ -307,10 +308,39 @@ def _enforce_source_resolution_policy(
     )
 
 
+def _forwarding_authorization_token(
+    *,
+    upstream: UpstreamTarget,
+    department: str,
+    metrics: GatewayMetrics,
+    endpoint_name: str,
+) -> str | None:
+    department_tokens = upstream.department_authorization_tokens
+    if department_tokens is None:
+        return upstream.authorization_token
+
+    # Never fall back to `authorization_token` here: that key is for health probes only.
+    token = department_tokens.get(department)
+    if token is not None:
+        return token
+
+    logger.error(
+        "rejected request: upstream has no key for department",
+        extra={"upstream_name": upstream.name, "department": department},
+    )
+    raise _raise_http_error(
+        metrics=metrics,
+        endpoint=endpoint_name,
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="no upstream credential configured for this api key",
+    )
+
+
 def _select_upstream(
     *,
     routing_registry: RoutingRegistry,
     model_name: str,
+    department: str,
     metrics: GatewayMetrics,
     endpoint_name: str,
     excluded_upstream_names: set[str] | None = None,
@@ -335,12 +365,18 @@ def _select_upstream(
             detail=str(exc),
         ) from exc
 
+    authorization_token = _forwarding_authorization_token(
+        upstream=selected.upstream,
+        department=department,
+        metrics=metrics,
+        endpoint_name=endpoint_name,
+    )
     metrics.record_upstream_selection(
         model_name=model_name,
         upstream_name=selected.upstream.name,
     )
 
-    return selected.upstream.base_url, selected.upstream.authorization_token, selected.upstream.name
+    return selected.upstream.base_url, authorization_token, selected.upstream.name
 
 
 def _ensure_known_model(
@@ -493,6 +529,7 @@ async def _proxy_streaming_response(
                     ) = _select_upstream(
                         routing_registry=routing_registry,
                         model_name=model_name,
+                        department=department,
                         metrics=metrics,
                         endpoint_name=endpoint_name,
                         excluded_upstream_names=attempted_upstream_names,
@@ -740,6 +777,7 @@ async def proxy_json_endpoint(
             upstream_base_url, upstream_authorization_token, upstream_name = _select_upstream(
                 routing_registry=routing_registry,
                 model_name=model_name,
+                department=department,
                 metrics=metrics,
                 endpoint_name=endpoint_name,
             )
@@ -771,6 +809,7 @@ async def proxy_json_endpoint(
         upstream_base_url, upstream_authorization_token, upstream_name = _select_upstream(
             routing_registry=routing_registry,
             model_name=model_name,
+            department=department,
             metrics=metrics,
             endpoint_name=endpoint_name,
         )
@@ -804,6 +843,7 @@ async def proxy_json_endpoint(
                         ) = _select_upstream(
                             routing_registry=routing_registry,
                             model_name=model_name,
+                            department=department,
                             metrics=metrics,
                             endpoint_name=endpoint_name,
                             excluded_upstream_names=attempted_upstream_names,

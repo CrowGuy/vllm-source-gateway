@@ -216,6 +216,8 @@ For MVP:
 3. use round-robin across healthy upstreams in that pool
 4. if a selected upstream fails during a connect-stage request attempt, retry another healthy upstream for the same model before failing the request
 
+An upstream that declares `authorization_by_department` must not share model names with any other upstream, so its models have no round-robin peers and no connect-stage failover target. See [Per-Department Upstream Keys](#per-department-upstream-keys-authorization_by_department).
+
 The same routing registry is also the source of truth for `GET /v1/models`.
 
 Deferred:
@@ -292,6 +294,7 @@ For the current gateway:
 - request forwarding keeps a bounded allowlist of useful client headers
 - `authorization`, `x-api-key`, `cookie`, `accept-encoding`, and hop-by-hop headers are not forwarded upstream
 - when an upstream declares `authorization_from_env`, the gateway injects its own `Authorization: Bearer <token>` header for upstream traffic and health probes
+- when an upstream declares `authorization_by_department`, the gateway injects the requesting department's key for upstream traffic instead; `authorization_from_env` on that upstream is then used for health probes only
 - downstream hop-by-hop headers are stripped before returning the response
 - `content-encoding` is also stripped from downstream proxy responses to avoid mismatches after client-side decoding
 
@@ -317,6 +320,7 @@ Current baseline:
 - departments may use inline `api_keys` for local development or `api_keys_from_env` for production secret handling
 - each department must declare exactly one of `api_keys` or `api_keys_from_env`
 - upstreams may declare `authorization_from_env` for per-upstream bearer auth injection
+- upstreams may instead declare `authorization_by_department` to send a different key per department; see [Per-Department Upstream Keys](#per-department-upstream-keys-authorization_by_department)
 - env-backed upstream auth values must be raw token strings without the `Bearer ` prefix
 - configuration changes currently require a gateway restart to take effect; hot reload is not part of the current contract
 
@@ -1482,6 +1486,60 @@ Operational rules:
 - production deployments should also prefer `authorization_from_env` over inline upstream credentials
 - missing or empty env-backed secrets fail startup
 - secret values are not logged
+
+## Per-Department Upstream Keys (`authorization_by_department`)
+
+Use this when an upstream issues one key per department (for example, a company AI platform that issues keys per project). Each department keeps its own gateway key; the gateway swaps it for that department's upstream key before forwarding.
+
+```yaml
+security:
+  reject_unknown_api_keys: true   # required
+
+upstreams:
+  - name: platform
+    base_url: "https://ai-platform.example.internal"
+    models: ["platform-model"]
+    authorization_by_department:
+      project_a: "PLATFORM_KEY_PROJECT_A"
+      coding_agent: "PLATFORM_KEY_CODING_AGENT"
+    # optional: used for health probes only, never for forwarded requests
+    # authorization_from_env: "PLATFORM_HEALTH_KEY"
+
+  - name: self-hosted
+    base_url: "http://10.0.0.9:8000"
+    models: ["gemma-4-31b"]
+    authorization_from_env: "SELF_HOSTED_TOKEN"   # shared by all departments
+
+departments:
+  project_a:
+    api_keys_from_env: GATEWAY_KEYS_PROJECT_A
+  coding_agent:
+    api_keys_from_env: GATEWAY_KEYS_CODING_AGENT
+```
+
+Each value under `authorization_by_department` is the name of an env var that holds the raw key, without the `Bearer ` prefix. The config file never holds key values.
+
+Request behavior:
+
+- the gateway still routes by model only; the department picks which key to send, never which upstream
+- the same gateway key reaches both kinds of upstream: `platform-model` goes to `platform` with the department's key, `gemma-4-31b` goes to `self-hosted` with `SELF_HOSTED_TOKEN`
+- `GET /v1/models` lists the models of both upstreams
+- a department's key goes only to the upstream that declares it, and the gateway never falls back to `authorization_from_env` or to another department's key
+- requests with a missing or unknown gateway key get `401` before anything is sent upstream
+- if a department has no key at request time, the gateway returns `403` and sends nothing upstream (startup checks should make this unreachable)
+- if the upstream is unreachable, the gateway returns `502`; it does not retry another upstream, because no other upstream serves the same model
+- upstream error responses, such as `401`, `429`, and `5xx`, come back with their original status and body after a single attempt
+- metrics are unchanged: `department` is the department name, and no key or key id is emitted
+
+Startup fails, naming the upstream, department, env var, or model involved but never a key value, when any upstream declares `authorization_by_department` and:
+
+- `security.reject_unknown_api_keys` is not `true`, so callers could resolve to `department="unknown"`, which has no key
+- a department in `departments` has no entry in the mapping
+- the mapping names a department that is not in `departments`
+- a referenced env var is unset or empty
+- one of the upstream's models is also served by any other upstream, which would round-robin a department's requests between different services
+
+Upstreams without `authorization_by_department` behave exactly as before, including round-robin across upstreams that share a model name.
 
 ## Deployment Notes
 
