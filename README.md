@@ -291,9 +291,10 @@ Header forwarding should stay conservative.
 
 For the current gateway:
 
-- request forwarding keeps a bounded allowlist of useful client headers
+- request forwarding keeps an allowlist of useful client headers: a fixed set of exact names, plus every header whose name starts with `x-stainless-` or `anthropic-`
 - every `anthropic-*` header (for example `anthropic-version` and `anthropic-beta`) is forwarded upstream as sent: the name is matched case-insensitively, the value is not changed, and `anthropic-beta` values are not filtered, so clients such as Claude Code reach the upstream with their own version and beta flags
 - this applies to every upstream on every proxy path, normal and streaming alike, so the existing shared gateway also starts forwarding `anthropic-*` headers once it is upgraded to this version
+- a forwarded header that the client sends on several lines reaches the upstream with every line kept, in order; earlier versions kept only the last line
 - `authorization`, `x-api-key`, `cookie`, `accept-encoding`, and hop-by-hop headers are not forwarded upstream
 - when an upstream declares `authorization_from_env`, the gateway injects its own `Authorization: Bearer <token>` header for upstream traffic and health probes
 - when an upstream declares `authorization_by_department`, the gateway injects the requesting department's key for upstream traffic instead; `authorization_from_env` on that upstream is then used for health probes only
