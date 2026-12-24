@@ -68,7 +68,7 @@ def test_messages_proxies_success_and_records_usage(
     assert "cookie" not in recorder["headers"]
     assert "accept-encoding" not in recorder["headers"]
     assert "connection" not in recorder["headers"]
-    assert "anthropic-version" not in recorder["headers"]
+    assert recorder["headers"]["anthropic-version"] == "2023-06-01"
     assert response.headers["content-type"].startswith("application/json")
     assert "connection" not in response.headers
     assert "transfer-encoding" not in response.headers

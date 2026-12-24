@@ -55,7 +55,7 @@ _ALLOWED_UPSTREAM_HEADERS = {
     "x-trace-id",
     "x-openai-client-user-agent",
 }
-_ALLOWED_UPSTREAM_HEADER_PREFIXES = ("x-stainless-",)
+_ALLOWED_UPSTREAM_HEADER_PREFIXES = ("x-stainless-", "anthropic-")
 _BLOCKED_UPSTREAM_HEADERS = _HOP_BY_HOP_HEADERS | {
     "authorization",
     "accept-encoding",
