@@ -1519,6 +1519,8 @@ departments:
 
 Each value under `authorization_by_department` is the name of an env var that holds the raw key, without the `Bearer ` prefix. The config file never holds key values.
 
+Health probes never use the per-department keys. If `health.enabled` is `true`, also set `authorization_from_env` on the upstream; otherwise probes go out without a key, the upstream will likely answer `401` and be marked unhealthy, and every request for its models gets `503`. With health probes disabled, `authorization_from_env` can be omitted.
+
 Request behavior:
 
 - the gateway still routes by model only; the department picks which key to send, never which upstream

@@ -480,7 +480,6 @@ class AppConfig(BaseModel):
         if len(upstream_names) != len(set(upstream_names)):
             raise ValueError("upstream names must be unique")
 
-        seen_api_keys: set[str] = set()
         api_key_to_department: dict[str, str] = {}
         for department, config in self.departments.items():
             normalized_department = department.strip()
@@ -488,9 +487,18 @@ class AppConfig(BaseModel):
                 raise ValueError("department names must be non-empty")
 
             for api_key in config.api_keys:
-                if api_key in seen_api_keys:
-                    raise ValueError(f"api key '{api_key}' is assigned to more than one department")
-                seen_api_keys.add(api_key)
+                # Name the departments, never the key value.
+                existing_department = api_key_to_department.get(api_key)
+                if existing_department == normalized_department:
+                    raise ValueError(
+                        f"department '{normalized_department}' lists the same api key more "
+                        "than once"
+                    )
+                if existing_department is not None:
+                    raise ValueError(
+                        "an api key is assigned to more than one department: "
+                        f"'{existing_department}' and '{normalized_department}'"
+                    )
                 api_key_to_department[api_key] = normalized_department
 
         self._api_key_to_department = api_key_to_department

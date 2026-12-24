@@ -410,12 +410,37 @@ def test_load_config_rejects_duplicate_upstream_names(sample_config_copy, write_
         load_config(config_path)
 
 
-def test_load_config_rejects_duplicate_api_keys(sample_config_copy, write_config) -> None:
-    sample_config_copy["departments"]["dept-b"]["api_keys"] = ["key-dept-a"]
+def test_load_config_rejects_duplicate_api_keys_without_printing_the_key(
+    sample_config_copy,
+    write_config,
+) -> None:
+    sample_config_copy["departments"]["dept-a"]["api_keys"] = ["gw-secret-shared"]
+    sample_config_copy["departments"]["dept-b"]["api_keys"] = ["gw-secret-shared"]
     config_path = write_config(sample_config_copy, filename="duplicate-api-keys.yaml")
 
-    with pytest.raises(ConfigError, match="assigned to more than one department"):
+    with pytest.raises(
+        ConfigError,
+        match="an api key is assigned to more than one department: 'dept-a' and 'dept-b'",
+    ) as exc_info:
         load_config(config_path)
+
+    assert "gw-secret-shared" not in "".join(traceback.format_exception(exc_info.value))
+
+
+def test_load_config_rejects_api_key_repeated_within_a_department_without_printing_it(
+    sample_config_copy,
+    write_config,
+) -> None:
+    sample_config_copy["departments"]["dept-a"]["api_keys"] = ["gw-secret-a", "gw-secret-a"]
+    config_path = write_config(sample_config_copy, filename="repeated-api-key.yaml")
+
+    with pytest.raises(
+        ConfigError,
+        match="department 'dept-a' lists the same api key more than once",
+    ) as exc_info:
+        load_config(config_path)
+
+    assert "gw-secret-a" not in "".join(traceback.format_exception(exc_info.value))
 
 
 def test_load_config_rejects_department_with_both_inline_and_env_api_keys(
