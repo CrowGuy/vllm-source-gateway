@@ -1554,6 +1554,29 @@ Startup fails, naming the upstream, department, env var, or model involved but n
 
 Upstreams without `authorization_by_department` behave exactly as before, including round-robin across upstreams that share a model name.
 
+## Platform Gateway Deployment
+
+The same code can run as a second, independent instance (the platform gateway) that forwards to a company AI platform with one platform key per project, and to self-hosted LLMs. It listens on port 8081 and does not affect the shared gateway on port 8080.
+
+Tracked example files, with fake URLs and keys only:
+
+- `config.platform.example.yaml`
+- `.env.platform.example`
+- `docker-compose.platform.example.yml`
+
+Copy each one to the same name without `.example`, fill in real values, then start it:
+
+```bash
+docker compose -f docker-compose.platform.yml up -d --build
+```
+
+`.env.platform` is git-ignored and must not be committed. The Compose project name, container name, image tag, config, env file, and port all differ from `docker-compose.prod.yml`, so each gateway is started, stopped, and upgraded on its own.
+
+Guides (in Traditional Chinese):
+
+- [docs/platform-gateway-user-guide.md](docs/platform-gateway-user-guide.md): connecting from code, Codex CLI, Claude Code, and `chat/completions` tools
+- [docs/platform-gateway-admin-guide.md](docs/platform-gateway-admin-guide.md): deployment, adding projects, replacing keys, diagnosing `401`, and monitoring
+
 ## Deployment Notes
 
 The gateway is an I/O-heavy service, not a GPU inference service.
