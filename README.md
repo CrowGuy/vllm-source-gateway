@@ -288,7 +288,8 @@ For failed or incomplete requests:
 For `POST /v1/responses`:
 
 - non-streaming usage is read from the top-level `usage` of the response body
-- streaming usage is read from `response.usage` of the final `response.completed` or `response.incomplete` event; usage on `response.failed` or on earlier events is not recorded
+- streaming usage is read from `response.usage` of the final `response.completed` or `response.incomplete` event (for example, output cut off by a token limit); `response.usage` on `response.failed` or on earlier events is not recorded
+- a top-level `usage` on a streaming event is still accepted, as in earlier versions
 - earlier versions missed this streaming usage and reported it as `missing_usage`, so the existing shared gateway may record more tokens once it is upgraded to this version, without any change in traffic
 - the final event contains the whole response; when it exceeds `server.max_sse_decode_buffer_bytes`, its tokens are not recorded and the accounting status is `parse_error`, while the stream itself is still forwarded unchanged
 
