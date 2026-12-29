@@ -161,12 +161,14 @@ claude
 | `401` | `{"detail":"missing api key"}` | 沒有帶 key，檢查 header |
 | `401` | `{"detail":"unknown api key"}` | Gateway key 錯誤或已停用，向管理者確認 |
 | `401` | 其他內容 | Gateway 到 platform 或自架 LLM 的 key 有問題，請通知管理者 |
+| `400`、`422` | `invalid json body`、`request body must be a json object`、`missing model` | Request 內容格式錯誤，或沒有填 `model` |
 | `404` | `{"detail":"unknown model '...'"}` | Model 名稱錯誤，用 `/v1/models` 查詢 |
 | `404` | `{"detail":"Not Found"}` | 路徑不支援，常見原因是 base URL 多了或少了 `/v1` |
 | `413` | `request body too large` | Request 超過 100 MB |
 | `502` | `upstream request failed` | Gateway 連不上該 model 的服務，請通知管理者 |
+| `504` | `upstream request timed out` | Gateway 等候逾時。上限為 24 小時，正常情況不會發生 |
 
-其他錯誤會原樣傳回 platform 或自架 LLM 的內容，請依內容處理。
+Platform 或自架 LLM 回傳的錯誤，gateway 會原樣傳回狀態碼和內容，請依內容處理。
 
 ## 官方文件
 

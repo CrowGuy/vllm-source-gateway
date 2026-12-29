@@ -1,6 +1,8 @@
-"""The platform gateway example files must work together as shipped."""
+"""The platform gateway example config must load with the example env file."""
 
 from __future__ import annotations
+
+from pathlib import Path
 
 from conftest import REPO_ROOT
 
@@ -10,7 +12,7 @@ CONFIG_EXAMPLE = REPO_ROOT / "config.platform.example.yaml"
 ENV_EXAMPLE = REPO_ROOT / ".env.platform.example"
 
 
-def _read_env_file(path) -> dict[str, str]:
+def _read_env_file(path: Path) -> dict[str, str]:
     lines = (line.strip() for line in path.read_text(encoding="utf-8").splitlines())
     return dict(line.split("=", 1) for line in lines if line and not line.startswith("#"))
 
@@ -32,10 +34,12 @@ def test_platform_example_config_loads_with_example_env(monkeypatch) -> None:
     assert config.server.max_sse_decode_buffer_bytes == 10485760
 
     assert set(config.departments) == {"project_a", "project_b", "coding_agent"}
-    platform, self_hosted = config.upstreams
+    upstreams = {upstream.name: upstream for upstream in config.upstreams}
+    assert set(upstreams) == {"platform", "self-hosted-llm"}
+    platform, self_hosted = upstreams["platform"], upstreams["self-hosted-llm"]
     platform_keys = platform.department_authorization_tokens
     assert platform_keys is not None
-    # Copying the example must not leave two projects on one platform key.
+    # Each project maps to its own env var in the example.
     assert len(set(platform_keys.values())) == 3
     assert self_hosted.department_authorization_tokens is None
     assert self_hosted.authorization_token is not None

@@ -30,7 +30,7 @@ chmod 600 .env.platform
 | `.env.platform` | 所有 key 的值 |
 | `docker-compose.platform.yml` | 通常不用改 |
 
-- `.env.platform` 已被 git 忽略，不可 commit。值裡如果有 `$`，整個值要用單引號包起來，否則 Compose 會把它當成變數。
+- 這三個檔案都已被 git 忽略。`.env.platform` 含有真實的 key，絕不可 commit。值裡如果有 `$`，整個值要用單引號包起來，否則 Compose 會把它當成變數。
 - `config.platform.yaml` 要讓 container 內的使用者（uid 10001）讀得到，權限保持 `644` 即可。
 - 其他設定值（timeout、大小上限等）沿用範例。
 
@@ -203,6 +203,8 @@ scrape_configs:
     static_configs:
       - targets: ["GATEWAY_HOST:8081"]
         labels:
+          env: prod
+          region: tw
           instance_name: vllm-platform-gateway
 ```
 
@@ -218,7 +220,7 @@ sum by (department, model_name) (
 )
 ```
 
-**加入新的 `job` 前要先處理既有的 recording rules。** `vllm-usage-observability` 目前的 `department:*` 和 `gateway:*` 規則大多沒有保留 `job`，加入後兩個 gateway 的數字會合在一起，例如同名的 `department` 和 `unknown`。請在那些規則的 `by (...)` 加上 `job`，或讓 platform gateway 使用不同的 `env` label。
+**加入新的 `job` 前要先處理既有的 recording rules。** `vllm-usage-observability` 目前的 `department:*` 和 `gateway:*` 規則大多只依 `env`、`region` 等 label 分組，沒有保留 `job`。兩個 gateway 的 `env` 和 `region` 相同時（如上例），數字會合在一起，例如 `department="unknown"`。請在那些規則的 `by (...)` 加上 `job`，或讓 platform gateway 使用不同的 `env`。
 
 ### 自架 LLM 的總用量
 
@@ -240,4 +242,8 @@ Token 只在 upstream 明確回報用量時才統計，不會估算。查看各�
 curl -sS http://127.0.0.1:8081/metrics | grep '^gateway_model_token_accounting_total'
 ```
 
-`missing_usage` 偏高，通常是使用者的 `chat/completions` streaming 沒有帶 `include_usage`，或在串流結束前就斷線。
+`missing_usage` 偏高的常見原因：
+
+- 使用者的 `chat/completions` streaming 沒有帶 `include_usage`。
+- 使用者在串流結束前就斷線。
+- Upstream 回傳錯誤，例如 platform key 過期。先用 `gateway_http_request_failures_total` 排除這一項。

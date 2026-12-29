@@ -515,6 +515,7 @@ Recommended env var naming:
 
 - department API keys: `DEPT_<DEPARTMENT_NAME>_API_KEYS`
 - upstream bearer tokens: `UPSTREAM_<MODEL_OR_SERVICE>_<INSTANCE>_TOKEN`
+- platform gateway only: gateway keys `GATEWAY_KEYS_<PROJECT>` and platform keys `PLATFORM_KEY_<PROJECT>`
 
 Examples:
 
@@ -1570,7 +1571,7 @@ Copy each one to the same name without `.example`, fill in real values, then sta
 docker compose -f docker-compose.platform.yml up -d --build
 ```
 
-`.env.platform` is git-ignored and must not be committed. The Compose project name, container name, image tag, config, env file, and port all differ from `docker-compose.prod.yml`, so each gateway is started, stopped, and upgraded on its own.
+The copies are git-ignored; `.env.platform` holds real keys and must never be committed. Health probes are off in this setup, so `/readyz` always reports ready and does not show whether an upstream is up. The Compose project name, container name, image tag, config, env file, and port all differ from `docker-compose.prod.yml`, so each gateway is started, stopped, and upgraded on its own.
 
 Guides (in Traditional Chinese):
 
