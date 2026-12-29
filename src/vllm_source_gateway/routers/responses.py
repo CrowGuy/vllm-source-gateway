@@ -26,9 +26,12 @@ router = APIRouter(prefix="/v1", tags=["responses"])
 
 ENDPOINT_NAME = "responses"
 
+# Streaming events whose nested `response.usage` is the final usage of a request that
+# produced output. `response.failed` is left out: tokens are not recorded on error paths.
+_FINAL_USAGE_EVENT_TYPES = frozenset({"response.completed", "response.incomplete"})
 
-def _extract_usage(payload: dict[str, Any]) -> tuple[int, int] | None:
-    usage = payload.get("usage")
+
+def _parse_usage(usage: Any) -> tuple[int, int] | None:
     if not isinstance(usage, dict):
         return None
 
@@ -37,6 +40,18 @@ def _extract_usage(payload: dict[str, Any]) -> tuple[int, int] | None:
 
     if isinstance(prompt_tokens, int) and isinstance(generation_tokens, int):
         return prompt_tokens, generation_tokens
+
+    return None
+
+
+def _extract_usage(payload: dict[str, Any]) -> tuple[int, int] | None:
+    usage = _parse_usage(payload.get("usage"))
+    if usage is not None:
+        return usage
+
+    response = payload.get("response")
+    if payload.get("type") in _FINAL_USAGE_EVENT_TYPES and isinstance(response, dict):
+        return _parse_usage(response.get("usage"))
 
     return None
 

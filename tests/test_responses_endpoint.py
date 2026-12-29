@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 
 import httpx
+import pytest
 
 from conftest import FakeStreamingUpstreamResponse, FakeUpstreamResponse, TestClient
 
@@ -185,6 +186,181 @@ def test_responses_streams_sse_and_tracks_missing_usage(
     assert 'gateway_token_accounting_total{accounting_status="missing_usage",endpoint="responses"} 1.0' in metrics_text
     assert 'gateway_prompt_tokens_total{department="dept-b",model_name="model-b"}' not in metrics_text
     assert 'gateway_generation_tokens_total{department="dept-b",model_name="model-b"}' not in metrics_text
+
+
+def _sse_event(payload: dict[str, object]) -> bytes:
+    return f"event: {payload['type']}\ndata: {json.dumps(payload)}\n\n".encode()
+
+
+def _stream_responses(
+    app_client,
+    install_fake_async_client,
+    *,
+    chunks: list[bytes],
+    status_code: int = 200,
+) -> tuple[bytes, str]:
+    install_fake_async_client(
+        app_client=app_client,
+        stream_response=FakeStreamingUpstreamResponse(chunks=chunks, status_code=status_code),
+    )
+
+    with app_client.stream(
+        "POST",
+        "/v1/responses",
+        headers={"x-api-key": "key-dept-b"},
+        json={"model": "model-b", "input": "hello", "stream": True},
+    ) as response:
+        body = b"".join(response.iter_bytes())
+
+    assert response.status_code == status_code
+    return body, app_client.get("/metrics").text
+
+
+def _assert_recorded_once(metrics_text: str, *, prompt: float, generation: float) -> None:
+    labels = 'department="dept-b",model_name="model-b"'
+    assert f"gateway_prompt_tokens_total{{{labels}}} {prompt}" in metrics_text
+    assert f"gateway_generation_tokens_total{{{labels}}} {generation}" in metrics_text
+    assert (
+        'gateway_model_token_accounting_total{accounting_status="recorded",'
+        'department="dept-b",endpoint="responses",model_name="model-b"} 1.0'
+        in metrics_text
+    )
+    assert 'accounting_status="missing_usage"' not in metrics_text
+
+
+def _assert_missing_usage(metrics_text: str) -> None:
+    assert (
+        'gateway_model_token_accounting_total{accounting_status="missing_usage",'
+        'department="dept-b",endpoint="responses",model_name="model-b"} 1.0'
+        in metrics_text
+    )
+    assert "gateway_prompt_tokens_total{" not in metrics_text
+    assert "gateway_generation_tokens_total{" not in metrics_text
+
+
+def test_responses_stream_records_usage_from_completed_event(
+    app_client,
+    install_fake_async_client,
+) -> None:
+    chunks = [
+        _sse_event({"type": "response.output_text.delta", "delta": "hello"}),
+        _sse_event(
+            {
+                "type": "response.completed",
+                "response": {"id": "resp-1", "usage": {"input_tokens": 8, "output_tokens": 21}},
+            }
+        ),
+    ]
+
+    body, metrics_text = _stream_responses(app_client, install_fake_async_client, chunks=chunks)
+
+    assert body == b"".join(chunks)
+    _assert_recorded_once(metrics_text, prompt=8.0, generation=21.0)
+
+
+@pytest.mark.parametrize("event_type", ["response.in_progress", "response.failed"])
+def test_responses_stream_ignores_usage_outside_successful_final_events(
+    app_client,
+    install_fake_async_client,
+    event_type: str,
+) -> None:
+    chunks = [
+        _sse_event(
+            {
+                "type": event_type,
+                "response": {"id": "resp-1", "usage": {"input_tokens": 8, "output_tokens": 1}},
+            }
+        ),
+    ]
+
+    body, metrics_text = _stream_responses(app_client, install_fake_async_client, chunks=chunks)
+
+    assert body == b"".join(chunks)
+    _assert_missing_usage(metrics_text)
+
+
+def test_responses_stream_records_usage_from_incomplete_event(
+    app_client,
+    install_fake_async_client,
+) -> None:
+    chunks = [
+        _sse_event(
+            {
+                "type": "response.incomplete",
+                "response": {"id": "resp-1", "usage": {"input_tokens": 8, "output_tokens": 21}},
+            }
+        ),
+    ]
+
+    _, metrics_text = _stream_responses(app_client, install_fake_async_client, chunks=chunks)
+
+    _assert_recorded_once(metrics_text, prompt=8.0, generation=21.0)
+
+
+def test_responses_stream_records_usage_once_when_events_arrive_in_fragments(
+    app_client,
+    install_fake_async_client,
+) -> None:
+    stream = b"".join(
+        [
+            _sse_event({"type": "response.created", "response": {"id": "resp-1", "usage": None}}),
+            _sse_event(
+                {
+                    "type": "response.in_progress",
+                    "response": {"id": "resp-1", "usage": {"input_tokens": 8, "output_tokens": 1}},
+                }
+            ),
+            _sse_event(
+                {
+                    "type": "response.completed",
+                    "response": {
+                        "id": "resp-1",
+                        "usage": {"input_tokens": 8, "output_tokens": 21},
+                    },
+                }
+            ),
+        ]
+    )
+    chunks = [stream[start : start + 7] for start in range(0, len(stream), 7)]
+
+    body, metrics_text = _stream_responses(app_client, install_fake_async_client, chunks=chunks)
+
+    assert body == stream
+    _assert_recorded_once(metrics_text, prompt=8.0, generation=21.0)
+
+
+def test_responses_stream_reports_missing_usage_when_completed_event_has_none(
+    app_client,
+    install_fake_async_client,
+) -> None:
+    chunks = [
+        _sse_event({"type": "response.completed", "response": {"id": "resp-1", "usage": None}}),
+    ]
+
+    _, metrics_text = _stream_responses(app_client, install_fake_async_client, chunks=chunks)
+
+    _assert_missing_usage(metrics_text)
+
+
+def test_responses_stream_does_not_record_tokens_for_non_2xx(
+    app_client,
+    install_fake_async_client,
+) -> None:
+    chunks = [
+        _sse_event(
+            {
+                "type": "response.completed",
+                "response": {"id": "resp-1", "usage": {"input_tokens": 8, "output_tokens": 21}},
+            }
+        ),
+    ]
+
+    body, metrics_text = _stream_responses(
+        app_client, install_fake_async_client, chunks=chunks, status_code=500
+    )
+
+    assert body == b"".join(chunks)
+    _assert_missing_usage(metrics_text)
 
 
 def test_responses_returns_413_when_request_body_exceeds_limit(
