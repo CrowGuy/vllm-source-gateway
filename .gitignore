@@ -218,3 +218,6 @@ AGENTS.md
 uv.lock
 
 *.tar
+
+# Local issue tracker (specs and tickets)
+.scratch/
