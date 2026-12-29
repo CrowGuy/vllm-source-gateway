@@ -285,6 +285,13 @@ For failed or incomplete requests:
 - token metrics should not be recorded by default for timeout, cancellation, or upstream error paths unless reliable usage semantics are introduced later
 - token metrics are recorded only for upstream `2xx` responses with reliable usage
 
+For `POST /v1/responses`:
+
+- non-streaming usage is read from the top-level `usage` of the response body
+- streaming usage is read from `response.usage` of the final `response.completed` or `response.incomplete` event; usage on `response.failed` or on earlier events is not recorded
+- earlier versions missed this streaming usage and reported it as `missing_usage`, so the existing shared gateway may record more tokens once it is upgraded to this version, without any change in traffic
+- the final event contains the whole response; when it exceeds `server.max_sse_decode_buffer_bytes`, its tokens are not recorded and the accounting status is `parse_error`, while the stream itself is still forwarded unchanged
+
 ## Proxy Header Policy
 
 Header forwarding should stay conservative.
