@@ -55,7 +55,7 @@ _ALLOWED_UPSTREAM_HEADERS = {
     "x-trace-id",
     "x-openai-client-user-agent",
 }
-_ALLOWED_UPSTREAM_HEADER_PREFIXES = ("x-stainless-",)
+_ALLOWED_UPSTREAM_HEADER_PREFIXES = ("x-stainless-", "anthropic-")
 _BLOCKED_UPSTREAM_HEADERS = _HOP_BY_HOP_HEADERS | {
     "authorization",
     "accept-encoding",
@@ -84,12 +84,15 @@ def _build_upstream_headers(
     request: Request,
     *,
     authorization_token: str | None = None,
-) -> dict[str, str]:
-    headers = {
-        key: value
-        for key, value in request.headers.items()
-        if _should_forward_upstream_header(key)
-    }
+) -> httpx.Headers:
+    # httpx.Headers keeps every line of a header the client sent more than once.
+    headers = httpx.Headers(
+        [
+            (key, value)
+            for key, value in request.headers.items()
+            if _should_forward_upstream_header(key)
+        ]
+    )
     if authorization_token is not None:
         headers["authorization"] = f"Bearer {authorization_token}"
     return headers
