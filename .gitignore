@@ -138,6 +138,10 @@ celerybeat.pid
 .env
 .env.*
 !.env.prod.example
+!.env.platform.example
+# Real platform gateway deployment files; only the *.example.* versions are tracked
+config.platform.yaml
+docker-compose.platform.yml
 .envrc
 .venv
 env/

@@ -515,6 +515,7 @@ Recommended env var naming:
 
 - department API keys: `DEPT_<DEPARTMENT_NAME>_API_KEYS`
 - upstream bearer tokens: `UPSTREAM_<MODEL_OR_SERVICE>_<INSTANCE>_TOKEN`
+- platform gateway only: gateway keys `GATEWAY_KEYS_<PROJECT>` and platform keys `PLATFORM_KEY_<PROJECT>`
 
 Examples:
 
@@ -1553,6 +1554,29 @@ Startup fails, naming the upstream, department, env var, or model involved but n
 - one of the upstream's models is also served by any other upstream, which would round-robin a department's requests between different services
 
 Upstreams without `authorization_by_department` behave exactly as before, including round-robin across upstreams that share a model name.
+
+## Platform Gateway Deployment
+
+The same code can run as a second, independent instance (the platform gateway) that forwards to a company AI platform with one platform key per project, and to self-hosted LLMs. It listens on port 8081 and does not affect the shared gateway on port 8080.
+
+Tracked example files, with fake URLs and keys only:
+
+- `config.platform.example.yaml`
+- `.env.platform.example`
+- `docker-compose.platform.example.yml`
+
+Copy each one to the same name without `.example`, fill in real values, then start it:
+
+```bash
+docker compose -f docker-compose.platform.yml up -d --build
+```
+
+The copies are git-ignored; `.env.platform` holds real keys and must never be committed. Health probes are off in this setup, so `/readyz` always reports ready and does not show whether an upstream is up. The Compose project name, container name, image tag, config, env file, and port all differ from `docker-compose.prod.yml`, so each gateway is started, stopped, and upgraded on its own.
+
+Guides (in Traditional Chinese):
+
+- [docs/platform-gateway-user-guide.md](docs/platform-gateway-user-guide.md): connecting from code, Codex CLI, Claude Code, and `chat/completions` tools
+- [docs/platform-gateway-admin-guide.md](docs/platform-gateway-admin-guide.md): deployment, adding projects, replacing keys, diagnosing `401`, and monitoring
 
 ## Deployment Notes
 

@@ -1,0 +1,62 @@
+# Example config for the platform gateway: one gateway key per project, forwarded to
+# the company AI platform with that project's platform key, or to self-hosted LLMs.
+# Setup and operation: docs/platform-gateway-admin-guide.md
+#
+# Copy to config.platform.yaml. This file holds env var names only, never key values.
+
+server:
+  host: "0.0.0.0"
+  port: 8080 # inside the container; Compose publishes it as 8081
+  max_request_body_bytes: 104857600 # 100 MB, for images and large code context
+  # 10 MB. The last event of a streamed /v1/responses reply repeats the whole reply.
+  # Over the limit, forwarding still works but the tokens are not counted.
+  max_sse_decode_buffer_bytes: 10485760
+
+# 24 hours, which in practice means no limit. Clients set their own timeouts.
+timeouts:
+  connect_seconds: 86400
+  upstream_request_seconds: 86400
+  stream_idle_seconds: 86400
+
+# Off: the gateway only forwards. /readyz and "status" in /v1/models therefore do not
+# show whether an upstream is really up.
+health:
+  enabled: false
+
+routing:
+  strategy: "round_robin"
+
+security:
+  reject_unknown_api_keys: true # required by authorization_by_department
+
+upstreams:
+  - name: "platform"
+    base_url: "https://ai-platform.example.com" # without /v1
+    models:
+      - "platform-model"
+    # project -> env var holding its platform key. Every project under `departments`
+    # must be listed here, or startup fails.
+    authorization_by_department:
+      project_a: "PLATFORM_KEY_PROJECT_A"
+      project_b: "PLATFORM_KEY_PROJECT_B"
+      coding_agent: "PLATFORM_KEY_CODING_AGENT"
+
+  # Connects to the self-hosted vLLM directly, not through the shared gateway.
+  # Model names must not repeat any platform model name, or startup fails.
+  - name: "self-hosted-llm"
+    base_url: "http://self-hosted-llm.example.com:8000" # without /v1
+    models:
+      - "self-hosted-model"
+    # One key shared by all projects. Remove this line if the vLLM needs no key.
+    authorization_from_env: "UPSTREAM_SELF_HOSTED_LLM_TOKEN"
+
+# Project names appear in /metrics as the `department` label.
+departments:
+  project_a:
+    api_keys_from_env: "GATEWAY_KEYS_PROJECT_A"
+
+  project_b:
+    api_keys_from_env: "GATEWAY_KEYS_PROJECT_B"
+
+  coding_agent:
+    api_keys_from_env: "GATEWAY_KEYS_CODING_AGENT"

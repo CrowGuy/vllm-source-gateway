@@ -1,0 +1,36 @@
+# Example Compose file for the platform gateway. Copy to docker-compose.platform.yml.
+#
+# The project name, container name, image tag, config, env file, and port all differ
+# from docker-compose.prod.yml, so either gateway can be started, stopped, or upgraded
+# without touching the other.
+name: vllm-platform-gateway
+
+services:
+  platform-gateway:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: vllm-platform-gateway
+    image: vllm-source-gateway:platform
+    restart: unless-stopped
+    ports:
+      - "8081:8080"
+    env_file:
+      - .env.platform
+    environment:
+      VLLM_SOURCE_GATEWAY_CONFIG: /app/config.platform.yaml
+    # Checks this container only; it never contacts the platform.
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          import sys, urllib.request;
+          sys.exit(0 if urllib.request.urlopen("http://127.0.0.1:8080/livez", timeout=2).getcode() == 200 else 1)
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    volumes:
+      - ./config.platform.yaml:/app/config.platform.yaml:ro
